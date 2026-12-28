@@ -154,4 +154,22 @@ export class ChunkManager {
     }
     this.markAllDirty();
   }
+
+  /**
+   * Runs the generator again after its settings changed, and marks only the chunks whose
+   * voxels actually differ (plus neighbours sharing a changed border). Edits are undone.
+   * @returns {number} how many voxels changed
+   */
+  regenerate() {
+    let changed = 0;
+    for (const chunk of this.chunks) {
+      const next = new ChunkData(chunk.x, chunk.y, chunk.z);
+      this.generator?.generate(next);
+      const box = chunk.replaceWith(next.data);
+      if (!box) continue;
+      changed += box.count;
+      this._markAround(chunk, box.lo, box.hi);
+    }
+    return changed;
+  }
 }

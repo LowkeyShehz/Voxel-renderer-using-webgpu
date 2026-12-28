@@ -58,8 +58,8 @@ const nextFrame = (timeoutMs = 100) =>
     });
   });
 
-export function createWorld(gridSize = 1) {
-  return new ChunkManager({ gridSize, generator: new TerrainGenerator() });
+export function createWorld(gridSize = 1, generator = new TerrainGenerator()) {
+  return new ChunkManager({ gridSize, generator });
 }
 
 /**
@@ -154,6 +154,11 @@ export class MeshController {
   setWorld(world) {
     this._releaseWorld();
     this.world = world;
+  }
+
+  /** Uses one surface colour in every mode, or (null) the colour of each mode. */
+  setColor(color) {
+    for (const [key, material] of Object.entries(this.materials)) material.color.setHex(color ?? MODES[key].color);
   }
 
   // ---- editing -------------------------------------------------------------
@@ -321,6 +326,7 @@ export class MeshController {
         mesh.name = 'voxelMesh';
         this._cpuMeshes.set(chunk, mesh);
       }
+      mesh.visible = result.quadCount !== 0; // an empty chunk has no vertices to draw
     }
     if (old && old !== mesh) {
       this.scene.remove(old);
@@ -381,16 +387,16 @@ export class MeshController {
    * chunks dirty and are picked up by the same loop, so rapid clicks coalesce.
    * Every caller's promise resolves with the combined result of everything this
    * loop remeshed, with `wallMs` from start to finish (including the frames between
-   * chunks).
+   * chunks). `spread: false` meshes them without waiting for a frame in between.
    */
-  remeshDirty(mode) {
+  remeshDirty(mode, { spread = true } = {}) {
     if (this._inflight) return this._inflight;
     const run = (async () => {
       const t0 = performance.now();
       const results = [];
       let chunk;
       while ((chunk = this.world.dirtyChunks[0])) {
-        if (results.length > 0) await nextFrame();
+        if (spread && results.length > 0) await nextFrame();
         this.world.clearDirty(chunk); // before meshing, so edits during it re-mark it
         const r = await this.meshChunk(chunk, mode);
         this.showChunk(r, mode);

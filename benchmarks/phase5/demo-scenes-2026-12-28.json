@@ -1,0 +1,119 @@
+{
+  "kind": "demo-scenes",
+  "meta": {
+    "date": "2026-12-28",
+    "gpu": "AMD Radeon RX 5600 XT",
+    "browser": "Brave (headless), Chromium-based",
+    "method": "fullMs: median of 5 full remeshes. castle edits: 20 explosions r=14 at seeded solid voxels, one per 250 ms. ct edits: 10 density steps (176 HU to 218-386 HU and back). One session, one run per mode. rebuildVoxelsMs is CPU work done in every mode and not part of editMs."
+  },
+  "results": {
+    "castle": {
+      "gpu-direct": {
+        "fullMs": 9.93999999994412,
+        "editMs": 4.775000000023283,
+        "chunks": 1.8,
+        "wallMs": 8.527499999967404,
+        "rebuildVoxelsMs": 0.125,
+        "worstFrame": 16.670000000000073,
+        "frames": 301,
+        "vox": 77003
+      },
+      "gpu-readback": {
+        "fullMs": 22.06499999971129,
+        "editMs": 8.622499999939464,
+        "chunks": 1.8,
+        "wallMs": 11.959999999962747,
+        "rebuildVoxelsMs": 0.12000000011175871,
+        "worstFrame": 16.670000000000073,
+        "frames": 301,
+        "vox": 77003
+      },
+      "cpu": {
+        "fullMs": 367.25000000023283,
+        "editMs": 135.6799999998184,
+        "chunks": 1.8,
+        "wallMs": 136.9649999999674,
+        "rebuildVoxelsMs": 0.10499999998137355,
+        "worstFrame": 183.32500000000073,
+        "frames": 171,
+        "vox": 77003
+      }
+    },
+    "ct": {
+      "gpu-direct": {
+        "fullMs": 87.62499999976717,
+        "editMs": 36.970000000088476,
+        "chunks": 12,
+        "wallMs": 186.06999999994878,
+        "rebuildVoxelsMs": 39.672500000102445,
+        "worstFrame": 33.335000000002765,
+        "frames": 141,
+        "vox": 614490
+      },
+      "gpu-readback": {
+        "fullMs": 133.12500000046566,
+        "editMs": 80.875,
+        "chunks": 12,
+        "wallMs": 186.41249999997672,
+        "rebuildVoxelsMs": 39.23999999999069,
+        "worstFrame": 33.335000000002765,
+        "frames": 143,
+        "vox": 614490
+      },
+      "cpu": {
+        "fullMs": 2882.915000000503,
+        "editMs": 1015.0975000003818,
+        "chunks": 12,
+        "wallMs": 1053.7700000000186,
+        "rebuildVoxelsMs": 39.237500000046566,
+        "worstFrame": 216.6600000000035,
+        "frames": 111,
+        "vox": 614490
+      }
+    }
+  },
+  "flood": {
+    "method": "9 s after breaking the dam, one run per mode. sim = water model per update (ms), voxel = updating the water voxels (ms), mesh4 = meshing all 4 water chunks (ms), medians; frameMax = worst frame (ms); total = m3 of water, incl. what left the valley.",
+    "results": {
+      "gpu-direct": {
+        "updates": 393,
+        "sim": 1.56,
+        "voxel": 0.78,
+        "mesh4": 10.1,
+        "n4": 154,
+        "frameMed": 16.66,
+        "frameMax": 16.7,
+        "total": 115601.99999999981,
+        "simulated": 9.1,
+        "shown": 9567,
+        "cpu": 9567
+      },
+      "gpu-readback": {
+        "updates": 387,
+        "sim": 1.54,
+        "voxel": 1.01,
+        "mesh4": 21.79,
+        "n4": 151,
+        "frameMed": 16.67,
+        "frameMax": 16.7,
+        "total": 115602.00000000029,
+        "simulated": 9.1,
+        "shown": 9477,
+        "cpu": 9477
+      },
+      "cpu": {
+        "updates": 45,
+        "sim": 5.59,
+        "voxel": 0.79,
+        "mesh4": 329.92,
+        "n4": 6,
+        "frameMed": 83.33,
+        "frameMax": 100,
+        "total": 115602.00000000009,
+        "simulated": 4.6,
+        "shown": 7644,
+        "cpu": 7644
+      }
+    }
+  }
+}

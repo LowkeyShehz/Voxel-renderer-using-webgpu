@@ -395,6 +395,7 @@ export class GpuMesher {
       geometry,
       quadCount: counters.quadCount,
       overflowed: counters.overflowed,
+      requestedVertices: counters.requestedVertices, // sizes the bigger buffer after an overflow
       submitMs,
       uploadedBytes,
       gpuMs: gpuTiming?.totalMs ?? null,

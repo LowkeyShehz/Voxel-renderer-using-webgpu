@@ -14,6 +14,16 @@ What it does today:
   | CPU greedy | JavaScript | geometry built on the CPU, uploaded by Three |
   | GPU + readback | WGSL compute | vertices copied back (`mapAsync`), re-uploaded by Three |
   | GPU direct (zero-copy) | WGSL compute | compute writes Three's vertex buffer, drawn with `drawIndirect` |
+- **Four scenes** (`src/voxel/scenes.js`), all through the same meshing code:
+  - *Terrain*: the default, and the only scene the scripted benchmarks run on.
+  - *CT skeleton*: bone from a real whole-body CT scan, with a density slider. Data:
+    Visible Human Project, **courtesy of the U.S. National Library of Medicine** (see
+    [datasets/visible-human-ct](datasets/visible-human-ct/README.md)). For visualisation
+    only, not for diagnosis.
+  - *Destructible castle*: hollow walls, towers and floors, generated in code.
+  - *Dam-break flood*: a 2D shallow-water flood model (`src/simulation/`) in a valley. Break the
+    dam or edit the ground and the water follows. The water is a second voxel world, remeshed
+    as it moves. For demonstration, not calibrated against a real flood.
 - **Editing**: click to remove/place blocks or set off explosions (radius 3–24). Only the
   chunks an edit touches are remeshed (plus neighbours whose shared border changed), one
   chunk per frame.

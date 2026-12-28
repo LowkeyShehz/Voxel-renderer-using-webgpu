@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CHUNK_SIZE } from './src/voxel/ChunkData';
 import { MAX_GRID_SIZE } from './src/voxel/ChunkManager.js';
+import { SCENES, CT_HU_RANGE } from './src/voxel/scenes.js';
+import { DAM_BREACH } from './src/voxel/DamValleyGenerator.js';
+import { FloodRunner } from './src/simulation/FloodRunner.js';
 import { GpuMesher, mergeOptionsFromUrl } from './src/meshing/gpuMeshPipeline';
 import { runCorrectnessCheck } from './src/meshing/correctnessCheck';
 import { MeshController, MODES, createWorld, withoutMesh } from './src/meshing/MeshController';
@@ -62,6 +65,9 @@ export default function VoxelEnginePrototype() {
   const [tool, setTool] = useState('blocks'); // 'blocks' | 'explosion'
   const [radius, setRadius] = useState(8);
   const [gridSize, setGridSize] = useState(1);
+  const [sceneKey, setSceneKey] = useState('terrain'); // a key of SCENES
+  const [flood, setFlood] = useState(null); // flood scene: latest status of the water
+  const [minHu, setMinHu] = useState(CT_HU_RANGE.min); // CT scene: softest density shown
   const [cameraMode, setCameraMode] = useState('orbit'); // 'orbit' | 'fly'
   const [pointerLocked, setPointerLocked] = useState(false);
   const [stats, setStats] = useState(null);
@@ -84,12 +90,15 @@ export default function VoxelEnginePrototype() {
 
   // Event handlers registered once (pointer events, render loop) need current values.
   const latest = useRef({});
-  latest.current = { mode, tool, radius, benchRunning: bench.running || sweep.running };
+  latest.current = { mode, tool, radius, benchRunning: bench.running || sweep.running, paused: busy || mergeAb.running };
 
   // Everything that lives outside React's render cycle.
   const ctx = useRef({
     controller: null,
     world: null, // survives remounts (StrictMode) so edits are not lost
+    sceneKey: 'terrain', // the scene `world` holds
+    densityFrame: 0,
+    flood: null, // FloodRunner while the flood scene is shown
     mesher: null,
     hideHover: null,
     frameWorld: null,
@@ -99,6 +108,32 @@ export default function VoxelEnginePrototype() {
 
   const modeColor = `#${MODES[mode].color.toString(16).padStart(6, '0')}`;
   const locked = busy || bench.running || sweep.running || mergeAb.running;
+  const scene = SCENES[sceneKey];
+  // The scripted benchmarks scatter explosions over solid terrain; elsewhere most would hit air.
+  const benchBlocked = sceneKey !== 'terrain';
+  const benchNote = benchBlocked && <div style={{ fontSize: '12px', color: '#f39c12', marginBottom: '8px' }}>Switch the scene to Terrain to run this.</div>;
+
+  /** Starts or stops the water, to match the scene the world holds. */
+  const syncFlood = useCallback(() => {
+    const c = ctx.current;
+    c.flood?.dispose();
+    c.flood = null;
+    setFlood(null);
+    if (c.sceneKey !== 'flood') return;
+    let shown = 0;
+    c.flood = new FloodRunner({
+      ground: c.controller,
+      getMode: () => latest.current.mode,
+      isPaused: () => latest.current.paused || latest.current.benchRunning,
+      onUpdate: (status) => {
+        const now = performance.now();
+        if (status.flowing && now - shown < 250) return; // a readable number of updates
+        shown = now;
+        setFlood(status);
+      },
+      onError: (err) => { console.error(err); setError(err.message); },
+    });
+  }, []);
 
   /** Refreshes the world summary (chunks, quads, GPU memory). */
   const updateWorldInfo = useCallback(() => {
@@ -149,6 +184,15 @@ export default function VoxelEnginePrototype() {
       light.position.set(50, 50, 50);
       scene.add(light);
       scene.add(new THREE.AmbientLight(0x404040));
+      // The demo scenes are lit at uneven angles, so the top and sides of a block get
+      // different shades and the shape is readable.
+      const demoLights = new THREE.Group();
+      for (const [x, y, z, intensity] of [[0.35, 1, 0.6, 2.6], [1, 0.25, -0.3, 1.1], [-0.6, 0.2, 0.5, 0.5]]) {
+        const l = new THREE.DirectionalLight(0xffffff, intensity);
+        l.position.set(x, y, z);
+        demoLights.add(l);
+      }
+      scene.add(demoLights);
 
       // Outline of the voxel under the cursor (scaled up to preview an explosion's reach)
       const highlight = new THREE.LineSegments(
@@ -181,8 +225,10 @@ export default function VoxelEnginePrototype() {
       const controller = new MeshController({ scene, mesher: c.mesher, bridge: c.mesher ? bridge : null, world: c.world });
       c.world = controller.world;
       c.controller = controller;
+      controller.setColor(SCENES[c.sceneKey].color);
+      setSceneKey(c.sceneKey);
       // Dev builds only: lets a DevTools console or a test script drive the engine directly.
-      if (import.meta.env.DEV) window.__voxel = { controller, mesher: c.mesher, renderer, scene, createWorld };
+      if (import.meta.env.DEV) window.__voxel = { controller, mesher: c.mesher, renderer, scene, camera, ctx: c, createWorld };
       setAvailable(Object.fromEntries(Object.keys(MODES).map((m) => [m, controller.isAvailable(m)])));
       setGridSize(controller.world.gridSize);
 
@@ -203,14 +249,24 @@ export default function VoxelEnginePrototype() {
         gridHelper = new THREE.GridHelper(sx, sx / 4);
         gridHelper.position.set(sx / 2, 0, sz / 2);
         scene.add(gridHelper);
-        const reach = Math.max(sx, sz);
-        camera.position.set(sx / 2 + reach, sy * 1.5 + reach * 0.5, sz / 2 + reach);
-        orbit.target.set(sx / 2, sy / 2, sz / 2);
+        const { view } = SCENES[c.sceneKey];
+        gridHelper.visible = !view;
+        light.visible = !view;
+        demoLights.visible = !!view;
+        if (view) {
+          camera.position.set(...view.position);
+          orbit.target.set(...view.target);
+        } else {
+          const reach = Math.max(sx, sz);
+          camera.position.set(sx / 2 + reach, sy * 1.5 + reach * 0.5, sz / 2 + reach);
+          orbit.target.set(sx / 2, sy / 2, sz / 2);
+        }
         camera.lookAt(orbit.target);
         orbit.update();
       };
       c.frameWorld(controller.world);
       updateWorldInfo();
+      syncFlood();
 
       editor = new VoxelEditor({
         domElement: renderer.domElement,
@@ -262,6 +318,8 @@ export default function VoxelEnginePrototype() {
       editor?.dispose();
       orbit?.dispose();
       fly?.dispose();
+      c.flood?.dispose();
+      c.flood = null;
       c.controller?.dispose();
       c.controller = null;
       c.mesher = null;
@@ -300,40 +358,54 @@ export default function VoxelEnginePrototype() {
     }
   }, [cameraMode]);
 
-  // ---- world size ---------------------------------------------------------
+  // ---- world: size and scene ----------------------------------------------
 
-  /** Builds a new gridSize x gridSize world and meshes it in `meshMode` (null = don't). */
-  const changeWorld = useCallback(async (size, meshMode) => {
+  /**
+   * Builds a new gridSize x gridSize world holding `key`'s scene (default: the current
+   * one) and meshes it in `meshMode` (null = don't).
+   */
+  const changeWorld = useCallback(async (size, meshMode, key = ctx.current.sceneKey) => {
     const c = ctx.current;
     const ctrl = c.controller;
     if (!ctrl) return null;
     setGridSize(size);
-    if (ctrl.world.gridSize !== size) {
+    if (ctrl.world.gridSize !== size || c.sceneKey !== key) {
+      const generator = await SCENES[key].create(import.meta.env.BASE_URL);
       await nextFrame(); // let React paint the busy state before the (blocking) generation
-      ctrl.setWorld(createWorld(size));
+      ctrl.setWorld(createWorld(size, generator));
+      ctrl.setColor(SCENES[key].color);
       c.world = ctrl.world;
+      c.sceneKey = key;
+      setMinHu(CT_HU_RANGE.min);
       c.frameWorld?.(ctrl.world);
+      syncFlood();
       setStats(null);
       setEditInfo(null);
     }
     const result = meshMode ? await ctrl.remesh(meshMode) : null;
     updateWorldInfo();
     return result;
-  }, [updateWorldInfo]);
+  }, [updateWorldInfo, syncFlood]);
 
-  const onGridSize = async (size) => {
+  const switchWorld = async (size, key) => {
     setError(null);
     setBusy(true);
     try {
-      await changeWorld(size, mode);
+      await changeWorld(size, mode, key);
     } catch (err) {
       console.error(err);
       setError(err.message);
     } finally {
       setGridSize(ctx.current.controller?.world.gridSize ?? size);
+      setSceneKey(ctx.current.sceneKey);
       updateWorldInfo();
       setBusy(false);
     }
+  };
+
+  const onScene = (key) => {
+    setSceneKey(key);
+    switchWorld(SCENES[key].gridSize ?? 1, key);
   };
 
   // ---- editing ------------------------------------------------------------
@@ -347,6 +419,7 @@ export default function VoxelEnginePrototype() {
 
     const voxels = mutate(ctrl);
     if (!voxels) return;
+    ctx.current.flood?.groundChanged();
     ctx.current.hideHover?.();
 
     ctrl.remeshDirty(currentMode)
@@ -360,12 +433,38 @@ export default function VoxelEnginePrototype() {
       .catch((err) => { console.error(err); setError(err.message); });
   }, [updateWorldInfo]);
 
+  // CT scene: shows only bone at least `hu` dense. Every step rebuilds the voxels from the
+  // scan and remeshes the chunks that changed, at most once per frame while dragging.
+  const onDensity = (hu) => {
+    setMinHu(hu);
+    const c = ctx.current;
+    c.density = hu;
+    if (c.densityFrame) return;
+    c.densityFrame = requestAnimationFrame(() => {
+      c.densityFrame = 0;
+      applyEdit(`Bone ≥ ${c.density} HU`, (ctrl) => {
+        if (c.sceneKey !== 'ct') return 0;
+        ctrl.world.generator.minHu = c.density;
+        return ctrl.world.regenerate();
+      });
+    });
+  };
+
+  const breakDam = () => {
+    const { x, y, z, radius: r } = DAM_BREACH;
+    applyEdit('Dam broken', (ctrl) => ctrl.explode(x, y, z, r));
+  };
+
   const randomExplosion = () => {
     const ctrl = ctx.current.controller;
     if (!ctrl) return;
     const margin = Math.ceil(radius / 2);
     const pick = (axis) => margin + Math.floor(Math.random() * (ctrl.world.bounds.max[axis] - 2 * margin));
-    const [x, y, z] = [pick(0), pick(1), pick(2)];
+    let [x, y, z] = [pick(0), pick(1), pick(2)];
+    // The other scenes are mostly air: look for a spot with something to hit.
+    for (let i = 0; i < 20000 && ctx.current.sceneKey !== 'terrain' && !ctrl.world.get(x, y, z); i++) {
+      [x, y, z] = [pick(0), pick(1), pick(2)];
+    }
     applyEdit(`Explosion r=${radius}`, (c) => c.explode(x, y, z, radius));
   };
 
@@ -376,9 +475,10 @@ export default function VoxelEnginePrototype() {
     setBusy(true);
     try {
       ctrl.resetTerrain();
+      ctx.current.flood?.reset();
       const r = await ctrl.remesh(mode);
       setEditInfo({
-        label: 'Reset terrain', voxels: 0, mode, chunks: r.chunks,
+        label: 'Reset scene', voxels: 0, mode, chunks: r.chunks,
         totalMs: r.totalMs, bytesUp: r.bytesUp, bytesDown: r.bytesDown, quadCount: r.quadCount,
       });
       updateWorldInfo();
@@ -429,6 +529,7 @@ export default function VoxelEnginePrototype() {
       setMeshRuns((prev) => [...prev, {
         date: new Date().toISOString(),
         mode,
+        scene: ctx.current.sceneKey,
         gridSize: ctrl.world.gridSize,
         chunks: last.chunks,
         runs,
@@ -690,9 +791,40 @@ export default function VoxelEnginePrototype() {
         </div>
         {gpu.note && <div style={{ color: '#f39c12', fontSize: '12px', marginBottom: '10px' }}>⚠️ {gpu.note}</div>}
 
+        <label style={{ display: 'block', marginBottom: '6px' }}>
+          Scene:{' '}
+          <select value={sceneKey} disabled={locked} onChange={(e) => onScene(e.target.value)}>
+            {Object.entries(SCENES).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        {scene.about && <div style={{ fontSize: '11px', color: '#95a5a6', marginBottom: '6px' }}>{scene.about}</div>}
+        {sceneKey === 'ct' && (
+          <label style={{ display: 'block', marginBottom: '6px' }}>
+            Bone density shown: <strong>≥ {minHu} HU</strong>
+            <input
+              type="range" min={CT_HU_RANGE.min} max={CT_HU_RANGE.max} step={CT_HU_RANGE.step} value={minHu}
+              disabled={locked} onChange={(e) => onDensity(Number(e.target.value))} style={{ width: '100%' }}
+            />
+            <span style={{ fontSize: '11px', color: '#95a5a6' }}>All bone → hardest bone only. Moving it restores any cuts.</span>
+          </label>
+        )}
+
+        {sceneKey === 'flood' && (
+          <div style={{ marginBottom: '8px' }}>
+            <button onClick={breakDam} disabled={locked} style={button('#2980b9', locked)}>🌊 Break the dam</button>
+            {flood && (
+              <div style={{ fontSize: '12px', marginTop: '6px' }}>
+                {flood.flowing ? 'Water flowing' : 'Water still'} · {fmt(flood.seconds, 1)} s simulated<br />
+                {Math.round(flood.volume).toLocaleString('en-US')} m³ in the valley · {Math.round(flood.drained).toLocaleString('en-US')} m³ left it<br />
+                {flood.chunks > 0 && <>Water remesh: <strong>{fmt(flood.meshMs, 1)} ms</strong> over {flood.chunks} chunk{flood.chunks > 1 ? 's' : ''}</>}
+              </div>
+            )}
+          </div>
+        )}
+
         <label style={{ display: 'block', marginBottom: '10px' }}>
           World:{' '}
-          <select value={gridSize} disabled={locked} onChange={(e) => onGridSize(Number(e.target.value))}>
+          <select value={gridSize} disabled={locked || scene.gridSize !== null} onChange={(e) => switchWorld(Number(e.target.value), sceneKey)}>
             {Array.from({ length: MAX_GRID_SIZE }, (_, i) => i + 1).map((n) => (
               <option key={n} value={n}>{n}×{n} chunks</option>
             ))}
@@ -770,7 +902,7 @@ export default function VoxelEnginePrototype() {
 
         {/* Editing */}
         <div style={section}>
-          <div style={{ marginBottom: '6px' }}><strong>✏️ Edit terrain</strong></div>
+          <div style={{ marginBottom: '6px' }}><strong>✏️ Edit</strong></div>
           <label style={{ display: 'block' }}>
             <input type="radio" checked={tool === 'blocks'} onChange={() => setTool('blocks')} disabled={bench.running} />{' '}
             Blocks <span style={{ color: '#95a5a6' }}>(click: remove · right-click: place)</span>
@@ -792,7 +924,7 @@ export default function VoxelEnginePrototype() {
               💥 Random explosion
             </button>
             <button onClick={resetTerrain} disabled={locked} style={button('#7f8c8d', locked, true)}>
-              Reset terrain
+              Reset scene
             </button>
           </div>
           <EditInfo info={editInfo} />
@@ -805,8 +937,9 @@ export default function VoxelEnginePrototype() {
             {EDIT_BENCH.edits} seeded explosions (r={radius}) every {EDIT_BENCH.intervalMs} ms over the current
             {' '}{gridSize}×{gridSize} world in each available mode, recording frame times.
           </div>
+          {benchNote}
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={runBenchmark} disabled={locked} style={button('#9b59b6', locked)}>
+            <button onClick={runBenchmark} disabled={locked || benchBlocked} style={button('#9b59b6', locked || benchBlocked)}>
               {bench.running ? 'Running…' : 'Run edit benchmark'}
             </button>
             <button onClick={exportBenchmark} disabled={bench.running || bench.results.length === 0} style={button('#9b59b6', bench.running, true)}>
@@ -835,8 +968,9 @@ export default function VoxelEnginePrototype() {
             {' '}and each available mode, {SWEEP_REPEATS} runs of: full meshing of the grid + the edit benchmark above.
             About {Math.ceil(estimateSweepSeconds({ grids: sweepGrids, modes: sweepModes, repeats: SWEEP_REPEATS, ...EDIT_BENCH }) / 60)} min; keep the tab visible.
           </div>
+          {benchNote}
           <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={runSweepBenchmark} disabled={locked} style={button('#2980b9', locked)}>
+            <button onClick={runSweepBenchmark} disabled={locked || benchBlocked} style={button('#2980b9', locked || benchBlocked)}>
               {sweep.running ? 'Running…' : 'Run sweep'}
             </button>
             <button onClick={exportSweep} disabled={sweep.running || sweep.runs.length === 0} style={button('#2980b9', sweep.running, true)}>
@@ -853,6 +987,13 @@ export default function VoxelEnginePrototype() {
           ? <>🖥️ frame <strong>{fmt(frameInfo.avg, 1)} ms</strong> avg · <strong style={{ color: frameInfo.max > 33 ? '#ff6b6b' : 'white' }}>{fmt(frameInfo.max, 1)} ms</strong> worst</>
           : '🖥️ frame –'}
       </div>
+
+      {/* Data credit required by the NLM terms of use */}
+      {sceneKey === 'ct' && (
+        <div style={{ ...panel, padding: '8px 12px', position: 'absolute', bottom: 20, right: 20, fontSize: '12px' }}>
+          CT data: Visible Human Project. <strong>Courtesy of the U.S. National Library of Medicine</strong>
+        </div>
+      )}
 
       {/* Sweep results */}
       {sweep.summary.length > 0 && !(bench.idle || bench.results.length > 0) && (
