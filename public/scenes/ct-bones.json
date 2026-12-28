@@ -1,0 +1,14 @@
+{
+  "size": [
+    142,
+    92,
+    576
+  ],
+  "mmPerVoxel": 3.26,
+  "huBase": 170,
+  "huStep": 6,
+  "huMin": 176,
+  "source": "Visible Human Project, male, CT after freezing, every 3rd 1 mm slice",
+  "credit": "Courtesy of the U.S. National Library of Medicine",
+  "note": "Processed copy; may not reflect the most current data available from NLM."
+}

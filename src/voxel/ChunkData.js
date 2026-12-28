@@ -101,6 +101,37 @@ export class ChunkData {
     return removed;
   }
 
+  /**
+   * Replaces the contents with `words` (same layout as `data`), marking only the words
+   * that differ as dirty.
+   * @returns {{ lo: number[], hi: number[], count: number } | null} box (inclusive) around
+   *   the voxels that changed and how many did, or null if none
+   */
+  replaceWith(words) {
+    const lo = [CHUNK_SIZE, CHUNK_SIZE, CHUNK_SIZE];
+    const hi = [-1, -1, -1];
+    let count = 0;
+    const rowWords = CHUNK_SIZE / 32;
+    for (let i = 0; i < WORD_COUNT; i++) {
+      const diff = this.data[i] ^ words[i];
+      if (diff === 0) continue;
+      this.data[i] = words[i];
+      this._markDirty(i);
+      for (let d = diff; d !== 0; d &= d - 1) count++;
+      const x = (i % rowWords) * 32;
+      const row = Math.floor(i / rowWords);
+      const y = row % CHUNK_SIZE;
+      const z = Math.floor(row / CHUNK_SIZE);
+      lo[0] = Math.min(lo[0], x + 31 - Math.clz32(diff & -diff)); // lowest changed bit
+      hi[0] = Math.max(hi[0], x + 31 - Math.clz32(diff)); // highest changed bit
+      lo[1] = Math.min(lo[1], y);
+      hi[1] = Math.max(hi[1], y);
+      lo[2] = Math.min(lo[2], z);
+      hi[2] = Math.max(hi[2], z);
+    }
+    return count === 0 ? null : { lo, hi, count };
+  }
+
   /** Empties the chunk and marks everything dirty. */
   clear() {
     this.data.fill(0);
